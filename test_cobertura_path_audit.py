@@ -53,6 +53,29 @@ class Tests(unittest.TestCase):
         else:
             return json.loads(proc.stdout)
 
+    def test_incomplete_scope(self):
+        result = self.run_cli(1, xml("main.py", "main.py"), "--expect-suffix", ".py")
+        self.assertEqual((result["expected_files"], result["missing_files"]), (4, 3))
+        self.assertNotIn("tool.py", json.dumps(result))
+        self.assertNotIn("missing_sample", result)
+
+    def test_scope_independent_of_root(self):
+        flags = ("--expect-under", "a", "--expect-suffix", ".py", "--root", "a")
+        result = self.run_cli(1, xml("tool.py"), *flags, "--paths")
+        self.assertEqual(result["missing_sample"], ["a/汉 & a.py"])
+        self.run_cli(0, xml("tool.py", "汉 & a.py"), *flags)
+
+    def test_ambiguous_excluded(self):
+        result = self.run_cli(1, xml("tool.py"), "--root", "a", "--root", "b",
+                              "--expect-suffix", "tool.py", "--expect-suffix", "main.py")
+        self.assertEqual(result["missing_files"], 3)
+
+    def test_no_vacuous_success(self):
+        for flags in [("--expect-under", "a"), ("--expect-suffix", ".cs"),
+                      ("--expect-suffix", ""), ("--expect-suffix", "a/tool.py"),
+                      ("--expect-under", "../a", "--expect-suffix", ".py")]:
+            self.run_cli(2, xml("main.py"), *flags)
+
     def test_normalization_and_repeat(self):
         result = self.run_cli(0, xml("a\\tool.py", "./a/汉 & a.py", "a/tool.py"))
         self.assertEqual(result["counts"]["matched"], 3)

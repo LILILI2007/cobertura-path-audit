@@ -82,7 +82,8 @@ def relative(name):
             and all(part not in ("", ".", "..") for part in name.split("/")))
 
 
-def analyze(classes, files, roots, strip, paths):
+def analyze(classes, files, roots, strip, paths, expected=None):
+    missing = set() if expected is None else expected.copy()
     counts = dict(matched=0, ambiguous=0, unmatched=0, outside_prefix=0, invalid=0)
     samples = []
     for number, (line, raw) in enumerate(classes, 1):
@@ -97,6 +98,8 @@ def analyze(classes, files, roots, strip, paths):
             else:
                 matches = [root + name for root in roots if root + name in files]
                 state = "unmatched" if not matches else "matched" if len(matches) == 1 else "ambiguous"
+        if state == "matched":
+            missing.discard(matches[0])
         counts[state] += 1
         if state != "matched" and len(samples) < 50:
             item = dict(index=number, line=line, state=state)
@@ -123,7 +126,12 @@ def analyze(classes, files, roots, strip, paths):
             item["suffix_hits"] = "4+" if len(matches) == 4 else len(matches)
             if paths:
                 item["candidates"] = matches[:3]
-    return dict(classes=len(classes), counts=counts, samples=samples)
+    result = dict(classes=len(classes), counts=counts, samples=samples)
+    if expected is not None:
+        result.update(expected_files=len(expected), missing_files=len(missing))
+        if paths:
+            result["missing_sample"] = sorted(missing)[:50]
+    return result
 
 
 def main(argv=None):
@@ -133,9 +141,20 @@ def main(argv=None):
     parser.add_argument("--rev", default="HEAD", help="commit to inspect (default HEAD)")
     parser.add_argument("--root", action="append", help="repository-relative directory, repeatable")
     parser.add_argument("--strip-prefix", help="require and remove this directory prefix")
+    parser.add_argument("--expect-under", metavar="DIR",
+                        help="require matching commit files in this subtree, default .")
+    parser.add_argument("--expect-suffix", action="append", metavar="SUFFIX",
+                        help="require files ending in this literal suffix, repeatable")
     parser.add_argument("--paths", action="store_true", help="include potentially private filenames")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
+    scope = args.expect_under
+    if scope is not None and (not args.expect_suffix or
+                              (scope != "." and (not relative(scope) or len(scope) > 1024))):
+        parser.error("--expect-under requires a repository directory or . and --expect-suffix")
+    suffixes = tuple(args.expect_suffix or ())
+    if len(suffixes) > 16 or any(not relative(s) or "/" in s or len(s) > 256 for s in suffixes):
+        parser.error("Use up to 16 nonempty literal filename suffixes")
     roots = args.root or ["."]
     if len(roots) > 16 or any(r != "." and (not relative(r) or len(r) > 1024) for r in roots):
         parser.error("Use up to 16 repository-relative roots with forward slashes or .")
@@ -155,16 +174,27 @@ def main(argv=None):
     except (OSError, ValueError):
         print("Cannot list commit. Check Git, repository, revision and UTF-8 paths.", file=sys.stderr)
         return 2
-    result = analyze(classes, files, roots, prefix, args.paths)
+    expected = None
+    if suffixes:
+        directory = "" if scope in (None, ".") else scope + "/"
+        expected = {p for p in files if p.startswith(directory) and p.endswith(suffixes)}
+        if not expected:
+            print("No commit files match the requested scope.", file=sys.stderr)
+            return 2
+    result = analyze(classes, files, roots, prefix, args.paths, expected)
     if args.json:
         print(json.dumps(result))
     else:
         print("Classes", result["classes"])
         for key, value in result["counts"].items():
             print(key, value)
+        if expected is not None:
+            print("Expected files", result["expected_files"], "missing", result["missing_files"])
+            for path in result.get("missing_sample", []):
+                print("missing", json.dumps(path))
         for sample in result["samples"]:
             print(json.dumps(sample))
-    return int(result["classes"] != result["counts"]["matched"])
+    return int(result["classes"] != result["counts"]["matched"] or bool(result.get("missing_files")))
 
 
 if __name__ == "__main__":

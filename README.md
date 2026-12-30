@@ -25,6 +25,28 @@ Use a trusted repository with the commit available locally. Default
 revision is HEAD. Set `--rev` to the commit that produced the report.
 Untracked, unstaged and staged changes do not affect the comparison.
 
+## Find files absent from the report
+
+A report can resolve every listed class and still omit unexecuted modules.
+To require an entry for every committed Python file below app, run
+
+~~~sh
+python cobertura_path_audit.py coverage.xml --expect-under app --expect-suffix .py --json
+~~~
+
+If XML names are relative to app, add --root app. The expectation is
+always relative to the commit, independent of XML path mapping.
+Repeat --expect-suffix for a union of up to 16 literal case-sensitive
+endings (256 characters each). Without --expect-under the entire tree
+is selected. Choose the scope carefully, including any empty package
+markers or generated files you want represented.
+
+JSON adds expected_files and missing_files counts. Only uniquely resolved
+paths count, once per file, even with zero hits. Other report paths
+are still checked normally. Exit 1 for any omission. Use --paths for
+missing_sample with up to 50 sorted names. An empty selection exits 2.
+This checks presence only and cannot assess line or branch coverage.
+
 ## Diagnose a short filename
 
 Suppose the commit contains `app/hello.py` and `legacy/hello.py`.
@@ -74,10 +96,10 @@ ignored because build-machine paths may differ from the checkout.
 
 ## Read the result
 
-* Exit 0 means every class matched exactly one path. Multiple classes
+* Exit 0 means every class matched exactly one path and all expectations passed. Multiple classes
   can share a file. This does not establish correct coverage numbers,
   source identity, or any particular CI service's import behavior.
-* Exit 1 means at least one class is unmatched, ambiguous, outside the
+* Exit 1 means a required file is absent or a class is unmatched, ambiguous, outside the
   specified prefix, or invalid (for example an absolute path remaining
   after stripping, dot components, colons or empty components).
 * Exit 2 means the report or commit could not be checked. Check Git
