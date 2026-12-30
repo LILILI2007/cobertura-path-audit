@@ -94,12 +94,42 @@ search set. Include `.` to also check the repository root. Use up to
 trailing slash. Comparison is case-sensitive. XML source hints are
 ignored because build-machine paths may differ from the checkout.
 
+## Check line numbers against a commit
+
+A coverage report can match the right filenames but reference lines
+past the end of the source. See [coverage.py #937](https://github.com/coveragepy/coveragepy/issues/937).
+Check against the revision used by the receiving service.
+
+```sh
+python cobertura_path_audit.py coverage.xml -C ../project --rev HEAD --check-lines --json
+```
+
+For each uniquely matched class with line records, the checker compares
+the largest line number (including zero-hit lines) against the physical
+line count in the committed Git blob. Class and method `lines/line`
+elements are included. LF, CRLF and lone CR each end a line. An
+unterminated last line counts too. A trailing newline adds no extra line.
+
+* `line_classes_checked` counts comparisons. Classes without line
+  records and unresolved filenames are skipped for this check.
+* `out_of_range` counts affected classes and triggers exit 1.
+  `line_samples` shows up to 50 with class index, XML class start line,
+  highest reported source line and source length. Add --paths locally
+  for the matched repository path.
+* Exit 2 includes missing or invalid line numbers (expected positive
+  decimal integers up to ten digits), NUL bytes or blobs over 16 MiB
+  in the checked sources. Use a complete local Git clone.
+
+Rebuild coverage on the same commit as the scanner. If the mismatch
+persists, inspect generated code and source mappings. Equal line counts
+cannot rule out a different revision or incorrect hit data.
+
 ## Read the result
 
 * Exit 0 means every class matched exactly one path and all expectations passed. Multiple classes
   can share a file. This does not establish correct coverage numbers,
   source identity, or any particular CI service's import behavior.
-* Exit 1 means a required file is absent or a class is unmatched, ambiguous, outside the
+* Exit 1 includes out-of-range lines when requested. It also applies if a required file is absent or a class is unmatched, ambiguous, outside the
   specified prefix, or invalid (for example an absolute path remaining
   after stripping, dot components, colons or empty components).
 * Exit 2 means the report or commit could not be checked. Check Git

@@ -17,6 +17,53 @@ def xml(*names):
 
 
 class Tests(unittest.TestCase):
+    def numbered(self, value, *names, method=False):
+        body = b'<lines><line number="' + value + b'" hits="0"/></lines>'
+        if method:
+            body = b'<methods><method>' + body + b'</method></methods>'
+        return xml(*names).replace(b"/>", b">" + body + b"</class>")
+
+    def test_empty_blob(self):
+        data = self.numbered(b"1", "main.py")
+        self.run_cli(0, data)
+        report = self.run_cli(1, data, "--check-lines")
+        self.assertEqual(report["line_samples"], [
+            {"index": 1, "line": 2, "source_lines": 0, "highest_line": 1}])
+
+    def test_mixed_endings(self):
+        (self.repo / "main.py").write_bytes(b"one\r\ntwo\nthree\rfour")
+        self.commit()
+        self.run_cli(0, self.numbered(b"4", "main.py"), "--check-lines")
+        data = self.numbered(b"5", "main.py", method=True)
+        report = self.run_cli(1, data, "--check-lines", "--paths")
+        self.assertEqual(report["line_samples"][0]["path"], "main.py")
+        self.assertEqual(report["line_samples"][0]["source_lines"], 4)
+
+    def test_bad_number(self):
+        for value in (b"", b"0", b"-1", b"1.5", b"12345678901"):
+            data = self.numbered(value, "main.py")
+            self.run_cli(2, data, "--check-lines")
+
+    def test_duplicate_classes(self):
+        report = self.run_cli(1, self.numbered(b"2", *(["main.py"] * 53)), "--check-lines")
+        self.assertEqual(report["out_of_range"], 53)
+        self.assertEqual(len(report["line_samples"]), 50)
+
+    def test_unmatched_lines(self):
+        data = self.numbered(b"7", "tool.py", "missing")
+        report = self.run_cli(1, data, "--root", "a", "--root", "b", "--check-lines")
+        self.assertEqual(report["line_classes_checked"], 0)
+
+    def test_no_line_entries(self):
+        report = self.run_cli(0, xml("main.py"), "--check-lines")
+        self.assertEqual(report["line_classes_checked"], 0)
+
+    def test_binary_lines(self):
+        (self.repo / "main.py").write_bytes(b"q\x00")
+        self.commit()
+        self.run_cli(2, self.numbered(b"1", "main.py"), "--check-lines")
+
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
