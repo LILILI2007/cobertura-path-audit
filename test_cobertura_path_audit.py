@@ -16,6 +16,41 @@ def xml(*names):
             "</classes></package></packages></coverage>").encode()
 
 
+class LcovTests(unittest.TestCase):
+    def parse(self, data, maxima=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "coverage.info"
+            path.write_bytes(data)
+            return audit.read_lcov(path, maxima)
+
+    def test_cross_platform(self):
+        rows = self.parse(b"\xef\xbb\xbfTN:\r\nSF:C:\\src\\a b.js\r\nend_of_record")
+        self.assertEqual(rows, [(2, "C:\\src\\a b.js")])
+        result = audit.analyze(rows, {"a b.js"}, [""], "C:/src/", False)
+        self.assertEqual(result["counts"]["matched"], 1)
+
+    def test_maximum_per_record(self):
+        maxima = []
+        rows = self.parse(b"SF:a\nDA:1,3,x\nBRDA:8,0,0,-\nend_of_record\n"
+                          b"# label\nSF:a\nDA:2,0\nend_of_record\n", maxima)
+        self.assertEqual(maxima, [8, 2])
+        self.assertEqual(rows, [(1, "a"), (6, "a")])
+
+    def test_boundaries(self):
+        for data in [b"TN:\n", b"SF:a", b"end_of_record", b"SF:a\nSF:b\nend_of_record",
+                     b"DA:3,1\nSF:a\nend_of_record", b"SF:a\0\nend_of_record",
+                     b"SF:\xff\nend_of_record", b"SF:a\nend_of_record\njunk"]:
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                self.parse(data)
+
+    def test_line_opt_in(self):
+        for field in [b"0,1", b"-1,2", b"3", b"1.2,0", b"12345678901,0"]:
+            data = b"SF:a\nDA:" + field + b"\nend_of_record"
+            self.assertEqual(self.parse(data), [(1, "a")])
+            with self.assertRaises(ValueError):
+                self.parse(data, [])
+
+
 class Tests(unittest.TestCase):
     def numbered(self, value, *names, method=False):
         body = b'<lines><line number="' + value + b'" hits="0"/></lines>'

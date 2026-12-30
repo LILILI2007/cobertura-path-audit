@@ -25,6 +25,28 @@ Use a trusted repository with the commit available locally. Default
 revision is HEAD. Set `--rev` to the commit that produced the report.
 Untracked, unstaged and staged changes do not affect the comparison.
 
+## LCOV input
+
+For example, check a frontend workspace whose reporter emits paths
+relative to frontend/ in the repository:
+
+```sh
+python cobertura_path_audit.py coverage/lcov.info --format lcov --root frontend --check-lines --json
+```
+
+Use a regular UTF-8 file up to 64 MiB. Each SF: starts a source
+record closed by end_of_record (1 to 200,000 records). Blank lines,
+# comments and TN: labels may appear between records. Repeated paths
+count separately. Use --strip-prefix for absolute build paths.
+JSON keeps the same field names as XML. Here classes means source
+records and sample line numbers refer to SF: lines.
+
+With --check-lines, positive DA: and BRDA: line numbers are checked
+against the selected commit. Function ranges, hit counts, checksums
+and other fields are ignored. This is a path audit, not an LCOV syntax
+validator. Scanner-specific source exclusions can still affect imports.
+Without --format the tool continues to expect Cobertura XML.
+
 ## Find files absent from the report
 
 A report can resolve every listed class and still omit unexecuted modules.

@@ -1,4 +1,4 @@
-"""Compare Cobertura class filenames with regular files in a Git commit."""
+"""Compare Cobertura or LCOV source paths with regular files in a Git commit."""
 import argparse
 import json
 import os
@@ -96,12 +96,58 @@ def check_lines(repo, blobs, selections, paths):
     return dict(line_classes_checked=len(selections), out_of_range=count, line_samples=samples)
 
 
-def read_classes(report, maxima=None):
+def check_report(report):
     info = report.lstat()
     limit = 64 * 1024 * 1024
     if (not stat.S_ISREG(info.st_mode) or info.st_size > limit
             or getattr(info, "st_file_attributes", 0) & 1024):
         raise ValueError
+    return limit
+
+
+def read_lcov(report, maxima=None):
+    limit = check_report(report)
+    records = []
+    active = False
+    with report.open("rb") as stream:
+        for number, raw in enumerate(stream, 1):
+            limit -= len(raw)
+            if limit < 0 or b"\0" in raw:
+                raise ValueError
+            line = raw.decode("utf-8").removesuffix("\n").removesuffix("\r")
+            if number == 1:
+                line = line.removeprefix("\ufeff")
+            if "\r" in line:
+                raise ValueError
+            if line.startswith("SF:"):
+                if active or len(records) >= 200000:
+                    raise ValueError
+                records.append((number, line[3:]))
+                active = True
+                if maxima is not None:
+                    maxima.append(0)
+            elif line == "end_of_record":
+                if not active:
+                    raise ValueError
+                active = False
+            elif line.startswith(("DA:", "BRDA:")):
+                if not active:
+                    raise ValueError
+                if maxima is not None:
+                    value, comma, _ = line.partition(":")[2].partition(",")
+                    if not (comma and 1 <= len(value) <= 10 and value.isascii()
+                            and value.isdecimal() and int(value)):
+                        raise ValueError
+                    maxima[-1] = max(maxima[-1], int(value))
+            elif not active and line and not line.startswith(("TN:", "#")):
+                raise ValueError
+    if active or not records:
+        raise ValueError
+    return records
+
+
+def read_classes(report, maxima=None):
+    limit = check_report(report)
     parser = expat.ParserCreate("UTF-8")
     stack = []
 
@@ -213,6 +259,7 @@ def analyze(classes, files, roots, strip, paths, expected=None, maxima=None, sel
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("report", type=Path)
+    parser.add_argument("--format", choices=("cobertura", "lcov"), default="cobertura")
     parser.add_argument("-C", default=".", dest="repo", help="Git repository")
     parser.add_argument("--rev", default="HEAD", help="commit to inspect (default HEAD)")
     parser.add_argument("--root", action="append", help="repository-relative directory, repeatable")
@@ -244,9 +291,10 @@ def main(argv=None):
             parser.error("Expected a directory prefix")
     try:
         maxima = [] if args.check_lines else None
-        classes = read_classes(args.report, maxima)
+        reader = read_lcov if args.format == "lcov" else read_classes
+        classes = reader(args.report, maxima)
     except (OSError, ValueError, expat.ExpatError, LookupError, OverflowError):
-        print("Cannot inspect report. Check Cobertura structure, encoding and limits.", file=sys.stderr)
+        print("Cannot inspect report. Check format, structure, encoding and limits.", file=sys.stderr)
         return 2
     try:
         blobs = {} if args.check_lines else None
@@ -272,7 +320,8 @@ def main(argv=None):
     if args.json:
         print(json.dumps(result))
     else:
-        print("Classes", result["classes"])
+        label = "Records" if args.format == "lcov" else "Classes"
+        print(label, result["classes"])
         for key, value in result["counts"].items():
             print(key, value)
         if expected is not None:
@@ -280,7 +329,7 @@ def main(argv=None):
             for path in result.get("missing_sample", []):
                 print("missing", json.dumps(path))
         if args.check_lines:
-            print("Classes checked for lines", result["line_classes_checked"],
+            print(label, "checked for lines", result["line_classes_checked"],
                   "out of range", result["out_of_range"])
             for sample in result["line_samples"]:
                 print("out-of-range", json.dumps(sample))
